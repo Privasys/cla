@@ -1,3 +1,12 @@
 {
-  "signatures": []
+  "signatures": [
+    {
+      "login": "fguitton",
+      "id": 2495155,
+      "signed_at": "2026-12-08T14:18:52Z",
+      "repository": "Privasys/container-app-register",
+      "pull_request": 11,
+      "comment_url": "https://github.com/Privasys/container-app-register/pull/11#issuecomment-7519824683"
+    }
+  ]
 }
