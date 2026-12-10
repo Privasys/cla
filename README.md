@@ -76,9 +76,12 @@ through the API and never runs its code. It needs no secret: it only reads the
 public record here.
 
 GitHub blocks `pull_request_target` in public repositories unless an Actions
-policy allows it. Add a repository Actions policy (Settings, Actions, Rules)
-that targets `.github/workflows/cla.yml` only and allows the
-`pull_request_target` and `issue_comment` events.
+policy allows it. The Privasys organisation has one Actions policy that allows
+the `pull_request_target` and `issue_comment` events for
+`.github/workflows/cla.yml` in every repository (except forks of outside
+projects), so a new repository needs nothing more. Outside Privasys, add a
+repository Actions policy (Settings, Actions, Rules) with the same target and
+events.
 
 To make the check required, add a ruleset on `main` that requires the
 `Contributor Licence Agreement` status from GitHub Actions, with the
