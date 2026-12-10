@@ -64,7 +64,17 @@ jobs:
                 });
                 break;
               } catch (e) {
-                if (e.status === 422) { already = true; break; }
+                if (e.status === 422) {
+                  // Only "the file exists" counts as signed before: confirm it.
+                  let existing = null;
+                  try {
+                    const { data } = await github.rest.repos.getContent({ ...context.repo, path, ref: STORE.branch });
+                    existing = JSON.parse(Buffer.from(data.content, 'base64').toString('utf8'));
+                  } catch {}
+                  if (existing?.id !== user.id) throw e;
+                  already = true;
+                  break;
+                }
                 if (attempt >= 8 || e.status !== 409) throw e;
                 await new Promise(r => setTimeout(r, 1000 * attempt + Math.floor(Math.random() * 1000)));
               }

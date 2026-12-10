@@ -68,7 +68,10 @@ jobs:
             const commits = await github.paginate(github.rest.pulls.listCommits, {
               owner, repo, pull_number: number, per_page: 100,
             });
-            const people = new Map();
+            // The account that opened the pull request always counts: commit
+            // emails are self-asserted, so commits alone could name only
+            // covered accounts (for example a staff member's public email).
+            const people = new Map([[pr.user.id, pr.user]]);
             const unlinked = new Set();
             for (const c of commits) {
               for (const [user, git] of [[c.author, c.commit.author], [c.committer, c.commit.committer]]) {
@@ -122,13 +125,22 @@ jobs:
                 '',
                 `If you contribute as part of your work for an employer, your employer may need to sign the [entity agreement](${ENTITY_URL}) instead.`,
               ];
+              // Names come from commits, which anyone can write: show them as
+              // code, mention only the pull request's author, and cap the list.
+              const code = t => '`' + String(t).replace(/[`\r\n]/g, '').slice(0, 200) + '`';
+              const capped = (items, render) => {
+                const shown = items.slice(0, 20).map(render);
+                if (items.length > 20) shown.push(`- and ${items.length - 20} more`);
+                return shown;
+              };
               if (missing.length) {
-                lines.push('', 'Waiting for:', ...missing.map(u => `- @${u.login}`));
+                lines.push('', 'Waiting for:',
+                  ...capped(missing, u => u.id === pr.user.id ? `- @${u.login}` : `- ${code(u.login)}`));
               }
               if (unlinked.size) {
                 lines.push('',
                   'These commits use an email address that is not linked to a GitHub account, so they cannot be matched to a signature. Add the address to your GitHub account (Settings, Emails), or rewrite the commits with an address that is, then comment `recheck`:',
-                  ...[...unlinked].map(a => `- ${a}`));
+                  ...capped([...unlinked], a => `- ${code(a)}`));
               }
               body = lines.join('\n');
             }
