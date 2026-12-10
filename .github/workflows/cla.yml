@@ -1,5 +1,6 @@
 # Checks that every contributor to a pull request has accepted the Privasys
-# Contributor Licence Agreement. The logic lives in Privasys/cla.
+# Contributor Licence Agreement. The logic lives in Privasys/cla; contributors
+# accept the agreement there, once, for every Privasys repository.
 name: CLA
 
 on:
@@ -15,5 +16,3 @@ permissions:
 jobs:
   cla:
     uses: ./.github/workflows/check.yml
-    secrets:
-      signatures-token: ${{ secrets.CLA_SIGNATURES_TOKEN }}

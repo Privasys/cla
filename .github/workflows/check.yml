@@ -3,21 +3,19 @@
 #
 # It never checks out or runs the code of the pull request: it only reads the
 # pull request's commits through the API, so running on pull_request_target
-# (which has the secrets, also for pull requests from forks) is safe.
+# is safe. It needs no secret: it reads the public record in Privasys/cla and
+# writes nothing there. Contributors accept the agreement in Privasys/cla
+# itself (sign.yml), never on the pull request.
 #
-# Signatures live on the `signatures` branch of Privasys/cla, keyed by the
+# The record lives on the `signatures` branch of Privasys/cla, keyed by the
 # numeric GitHub account id (a login can be renamed, the id cannot):
-#   v1/individuals.json  written by this workflow when someone accepts
-#   v1/entities.json     written by hand when an entity agreement is signed
-#   exempt.json          Privasys staff, written by hand
+#   v1/individuals/<id % 100>/<id>.json  one file per signer, written by sign.yml
+#   v1/entities.json                     written by hand when an entity agreement is signed
+#   exempt.json                          Privasys staff, written by hand
 name: Contributor Licence Agreement
 
 on:
   workflow_call:
-    secrets:
-      signatures-token:
-        description: Fine-grained token with contents read and write on Privasys/cla only.
-        required: true
 
 permissions: {}
 
@@ -25,16 +23,13 @@ jobs:
   check:
     name: CLA
     runs-on: ubuntu-latest
-    # Pull request events, and only those pull request comments that can
-    # change the result. Bots are skipped: on a pull request opened by
-    # Dependabot the job gets Dependabot's secrets, not this token, and a bot
-    # needs no agreement anyway.
+    # Pull request events, and `recheck` comments on pull requests. Bots are
+    # skipped: a bot needs no agreement.
     if: >-
       !endsWith(github.actor, '[bot]') &&
       (github.event_name == 'pull_request_target' ||
         (github.event_name == 'issue_comment' && github.event.issue.pull_request &&
-          (github.event.comment.body == 'recheck' ||
-           contains(github.event.comment.body, 'Privasys Contributor Licence Agreement'))))
+          github.event.comment.body == 'recheck'))
     permissions:
       pull-requests: write
       statuses: write
@@ -42,27 +37,29 @@ jobs:
       group: cla-${{ github.repository }}-${{ github.event.pull_request.number || github.event.issue.number }}
     steps:
       - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
-        env:
-          SIGNATURES_TOKEN: ${{ secrets.signatures-token }}
         with:
           script: |
-            const VERSION = 'v1';
-            const SENTENCE = 'I have read the Privasys Contributor Licence Agreement v1.0 and I accept it.';
             const INDIVIDUAL_URL = 'https://github.com/Privasys/cla/blob/main/individual-cla.md';
             const ENTITY_URL = 'https://github.com/Privasys/cla/blob/main/entity-cla.md';
+            const SIGN_URL = 'https://github.com/Privasys/cla/issues/new?template=sign.yml';
             const MARKER = '<!-- privasys-cla -->';
             const STATUS_CONTEXT = 'Contributor Licence Agreement';
             const STORE = { owner: 'Privasys', repo: 'cla', ref: 'signatures' };
-            const INDIVIDUALS = `${VERSION}/individuals.json`;
 
-            const store = getOctokit(process.env.SIGNATURES_TOKEN);
             const { owner, repo } = context.repo;
             const number = context.payload.pull_request?.number ?? context.payload.issue.number;
 
+            // A file of the public record, or null when it does not exist.
             async function readJSON(path) {
-              const { data } = await store.rest.repos.getContent({ ...STORE, path });
-              return { json: JSON.parse(Buffer.from(data.content, 'base64').toString('utf8')), sha: data.sha };
+              try {
+                const { data } = await github.rest.repos.getContent({ ...STORE, path });
+                return JSON.parse(Buffer.from(data.content, 'base64').toString('utf8'));
+              } catch (e) {
+                if (e.status === 404) return null;
+                throw e;
+              }
             }
+            const individualPath = id => `v1/individuals/${String(id % 100).padStart(2, '0')}/${id}.json`;
 
             // Everyone who authored or committed on the pull request. A commit
             // whose email is not linked to a GitHub account cannot be matched
@@ -81,56 +78,26 @@ jobs:
               }
             }
 
-            const [{ json: exempt }, { json: entities }, individuals] = await Promise.all([
-              readJSON('exempt.json'), readJSON(`${VERSION}/entities.json`), readJSON(INDIVIDUALS),
-            ]);
+            const [exempt, entities] = await Promise.all([readJSON('exempt.json'), readJSON('v1/entities.json')]);
+            if (!exempt || !entities) throw new Error('The record in Privasys/cla is incomplete.');
             const covered = new Set([
               ...exempt.accounts.map(a => a.id),
               ...entities.entities.flatMap(e => e.contributors.map(a => a.id)),
-              ...individuals.json.signatures.map(s => s.id),
             ]);
-            const isCovered = u => u.type === 'Bot' || u.login.endsWith('[bot]') || covered.has(u.id);
 
-            // A contributor accepting the agreement in a comment on this pull request.
-            const comment = context.payload.comment;
-            if (comment && comment.body.trim() === SENTENCE && people.has(comment.user.id) && !isCovered(comment.user)) {
-              const record = {
-                login: comment.user.login,
-                id: comment.user.id,
-                signed_at: comment.created_at,
-                repository: `${owner}/${repo}`,
-                pull_request: number,
-                comment_url: comment.html_url,
-              };
-              // Another repository may record a signature at the same time:
-              // on a conflict, re-read the file and try again.
-              for (let attempt = 1; ; attempt++) {
-                const current = attempt === 1 ? individuals : await readJSON(INDIVIDUALS);
-                if (!current.json.signatures.some(s => s.id === record.id)) {
-                  current.json.signatures.push(record);
-                }
-                try {
-                  await store.rest.repos.createOrUpdateFileContents({
-                    owner: STORE.owner, repo: STORE.repo, branch: STORE.ref, path: INDIVIDUALS,
-                    sha: current.sha,
-                    message: `Record the signature of @${record.login} (${owner}/${repo}#${number})`,
-                    content: Buffer.from(JSON.stringify(current.json, null, 2) + '\n').toString('base64'),
-                  });
-                  break;
-                } catch (e) {
-                  if (attempt >= 5 || (e.status !== 409 && e.status !== 422)) throw e;
-                }
-              }
-              covered.add(record.id);
+            // One small read per contributor not covered otherwise.
+            const missing = [];
+            for (const u of people.values()) {
+              if (u.type === 'Bot' || u.login.endsWith('[bot]') || covered.has(u.id)) continue;
+              const record = await readJSON(individualPath(u.id));
+              if (record?.id !== u.id) missing.push(u);
             }
-
-            const missing = [...people.values()].filter(u => !isCovered(u));
             const ok = missing.length === 0 && unlinked.size === 0;
 
             await github.rest.repos.createCommitStatus({
               owner, repo, sha: pr.head.sha, context: STATUS_CONTEXT,
               state: ok ? 'success' : 'failure',
-              target_url: INDIVIDUAL_URL,
+              target_url: ok ? INDIVIDUAL_URL : SIGN_URL,
               description: ok
                 ? 'All contributors have accepted the agreement.'
                 : `Waiting for ${missing.length + unlinked.size} contributor(s) to accept the agreement.`,
@@ -151,11 +118,7 @@ jobs:
                 MARKER,
                 `Thank you for your contribution. Before we can merge it, every contributor needs to accept the [Privasys Contributor Licence Agreement](${INDIVIDUAL_URL}). You keep the copyright in your work; the agreement lets Privasys distribute it under other licences as well, and Privasys commits to keeping it available under an open-source licence.`,
                 '',
-                'To accept, post this exact sentence as a comment on this pull request. It covers every Privasys repository, so you only do it once:',
-                '',
-                '```',
-                SENTENCE,
-                '```',
+                `To accept, open [this form](${SIGN_URL}) in Privasys/cla, tick the box and submit it. It covers every Privasys repository, so you only do it once. Then comment \`recheck\` on this pull request.`,
                 '',
                 `If you contribute as part of your work for an employer, your employer may need to sign the [entity agreement](${ENTITY_URL}) instead.`,
               ];

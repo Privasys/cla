@@ -1,0 +1,78 @@
+# Records an individual's acceptance of the Contributor Licence Agreement.
+#
+# A contributor opens an issue in Privasys/cla with the form in
+# .github/ISSUE_TEMPLATE/sign.yml and ticks the acceptance box. This workflow
+# records the issue's author, by numeric GitHub account id, in one file on the
+# `signatures` branch, then answers and closes the issue.
+#
+# The issue body is untrusted: it is only compared with the expected line and
+# never reaches a shell or the record. The signer's identity comes from the
+# event (the issue's author), never from the body.
+name: Sign
+
+on:
+  issues:
+    types: [opened]
+
+permissions: {}
+
+jobs:
+  sign:
+    name: Record the signature
+    runs-on: ubuntu-latest
+    if: github.event.issue.user.type == 'User'
+    permissions:
+      contents: write
+      issues: write
+    steps:
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const SENTENCE = 'I have read the Privasys Contributor Licence Agreement v1.0 and I accept it.';
+            const STORE = { owner: context.repo.owner, repo: context.repo.repo, branch: 'signatures' };
+
+            const issue = context.payload.issue;
+            const user = issue.user;
+            const ticked = (issue.body ?? '').split(/\r?\n/).some(l => /^- \[[xX]\] /.test(l.trim()) && l.trim().slice(6) === SENTENCE);
+            if (!ticked) {
+              core.info('Not a signature: the acceptance box is not ticked.');
+              return;
+            }
+
+            const path = `v1/individuals/${String(user.id % 100).padStart(2, '0')}/${user.id}.json`;
+            const fileUrl = `https://github.com/${STORE.owner}/${STORE.repo}/blob/${STORE.branch}/${path}`;
+            const record = {
+              login: user.login,
+              id: user.id,
+              agreement: 'Individual Contributor Licence Agreement v1.0',
+              statement: SENTENCE,
+              signed_at: issue.created_at,
+              method: 'issue',
+              issue_url: issue.html_url,
+            };
+
+            // Creating a file that already exists fails with 422, which means
+            // this account has signed before. Other signers commit to the same
+            // branch at the same time: on a conflict, wait and try again.
+            let already = false;
+            for (let attempt = 1; ; attempt++) {
+              try {
+                await github.rest.repos.createOrUpdateFileContents({
+                  ...STORE, path,
+                  message: `Record the signature of @${user.login} (#${issue.number})`,
+                  content: Buffer.from(JSON.stringify(record, null, 2) + '\n').toString('base64'),
+                });
+                break;
+              } catch (e) {
+                if (e.status === 422) { already = true; break; }
+                if (attempt >= 8 || e.status !== 409) throw e;
+                await new Promise(r => setTimeout(r, 1000 * attempt + Math.floor(Math.random() * 1000)));
+              }
+            }
+
+            const body = already
+              ? `Thank you, @${user.login}. Your acceptance was already on record: ${fileUrl}. Nothing more is needed.`
+              : `Thank you, @${user.login}. Your acceptance of the Privasys Contributor Licence Agreement v1.0 is recorded: ${fileUrl}.\n\nIt covers every Privasys repository. If you have a pull request open, comment \`recheck\` on it to update its check.`;
+            await github.rest.issues.createComment({ ...context.repo, issue_number: issue.number, body });
+            await github.rest.issues.update({ ...context.repo, issue_number: issue.number, state: 'closed', state_reason: 'completed' });
+            await github.rest.issues.lock({ ...context.repo, issue_number: issue.number, lock_reason: 'resolved' });

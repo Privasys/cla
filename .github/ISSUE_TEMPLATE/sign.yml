@@ -1,0 +1,20 @@
+name: Accept the Contributor Licence Agreement
+description: Accept the Privasys Individual Contributor Licence Agreement v1.0, once, for every Privasys repository.
+title: "CLA: individual signature"
+labels: [signature]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please read the [Individual Contributor Licence Agreement v1.0](https://github.com/Privasys/cla/blob/main/individual-cla.md) before you accept it. In short: you keep the copyright in your work, Privasys may also license your contributions under other terms, and Privasys keeps them available under an open-source licence.
+
+        Your acceptance is recorded against the GitHub account that submits this form, and it covers every Privasys repository. If you contribute as part of your work for an employer, your employer may need to sign the [entity agreement](https://github.com/Privasys/cla/blob/main/entity-cla.md) instead.
+
+        Do not write anything else here: the record holds only your GitHub account, the date and a link to this issue.
+  - type: checkboxes
+    id: accept
+    attributes:
+      label: Agreement
+      options:
+        - label: I have read the Privasys Contributor Licence Agreement v1.0 and I accept it.
+          required: true
